@@ -18,6 +18,14 @@ constexpr int kDefaultSpeedMilli = 1000;
 constexpr int kMinSpeedMilli = 250;
 constexpr int kMaxSpeedMilli = 4000;
 
+struct SpeedSegment {
+    int64_t sourceInUs = 0;
+    int64_t sourceOutUs = 0; // exclusive
+    int speedMilli = kDefaultSpeedMilli;
+
+    bool operator==(const SpeedSegment &) const = default;
+};
+
 struct TimelineSettings {
     int width = 1920;
     int height = 1080;
@@ -138,5 +146,7 @@ QList<int> displayTrackOrder(const QList<Track> &tracks);
 int64_t scaleBySpeed(int64_t timelineDeltaUs, int speedMilli);
 int64_t unscaleBySpeed(int64_t sourceDeltaUs, int speedMilli);
 int64_t sourceTimeAt(const Clip &clip, int64_t timelineUs);
+// Multiplicative keyframe gain; 1000 when no keyframes exist.
+int keyframeVolumeMilliAt(const Clip &clip, int64_t localTimeUs);
 
 } // namespace VideoEditor

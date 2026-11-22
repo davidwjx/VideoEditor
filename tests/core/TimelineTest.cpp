@@ -81,3 +81,23 @@ TEST(Timeline, EnsureDefaultTracksIsIdempotent)
     EXPECT_EQ(project.subtitleStyles.at(1).id, QStringLiteral("boxed"));
     EXPECT_EQ(project.subtitleStyles.at(2).id, QStringLiteral("bold-outline"));
 }
+
+TEST(Timeline, InterpolatesKeyframeVolumeAtIntegerTimes)
+{
+    Clip clip;
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 0), 1000);
+    clip.audio.keyframes = {{1'000'000, 1000}, {2'000'000, 2000}};
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 0), 1000);
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 1'000'000), 1000);
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 1'500'000), 1500);
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 3'000'000), 2000);
+}
+
+TEST(Timeline, DuplicateKeyframeTimesResolveDeterministically)
+{
+    Clip clip;
+    clip.audio.keyframes = {{1'000'000, 1000}, {1'000'000, 2000}};
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 999'999), 1000);
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 1'000'000), 1000);
+    EXPECT_EQ(keyframeVolumeMilliAt(clip, 1'000'001), 2000);
+}

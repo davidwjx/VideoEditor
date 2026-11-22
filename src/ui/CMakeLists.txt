@@ -7,6 +7,8 @@ add_library(videoeditor_ui STATIC
   TrackListModel.cpp
   TimelineController.h
   TimelineController.cpp
+  SmartSpeedController.h
+  SmartSpeedController.cpp
   FrameBridge.h
   FrameBridge.cpp
   VideoPreviewItem.h

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <QByteArray>
 #include <QList>
 #include <QPair>
@@ -22,6 +23,17 @@ struct ClipLocator {
     bool operator==(const ClipLocator &) const = default;
 };
 
+struct SmartSpeedTarget {
+    QString trackId;
+    QString clipId;
+    QString assetPath;
+    QList<ClipLocator> group;
+    QList<Clip> originalClips; // same order as group
+    QStringList assetPaths;    // same order as group
+    int motionSpeedMilli = 500;
+    int nonMotionSpeedMilli = 2000;
+};
+
 struct SnapResult {
     int64_t timeUs = 0;
     bool snapped = false;
@@ -37,6 +49,12 @@ public:
     void trimStart(const QString &trackId, const QString &clipId, int64_t newStartUs);
     void trimEnd(const QString &trackId, const QString &clipId, int64_t newEndUs);
     void splitClip(const QString &trackId, const QString &clipId, int64_t timelineUs);
+    std::optional<SmartSpeedTarget> smartSpeedTarget(
+        const QString &trackId, const QString &clipId,
+        QString *error = nullptr) const;
+    bool applySmartSpeed(const SmartSpeedTarget &target,
+                         const QList<SpeedSegment> &segments,
+                         QString *error = nullptr);
     void deleteClip(const QString &trackId, const QString &clipId, bool ripple);
     void setClipSpeed(const QString &trackId, const QString &clipId,
                       int speedMilli, bool preservePitch);
@@ -88,6 +106,8 @@ private:
     const Clip *findClip(const QString &trackId, const QString &clipId) const;
     bool groupLocked(const QList<ClipLocator> &group) const;
     bool groupSpeed(const QList<ClipLocator> &group, int *speedMilli) const;
+    bool validateSmartSpeedTarget(const SmartSpeedTarget &target,
+                                  QString *error) const;
     QList<RemovalLayer> removalLayersForClips(
         const QList<ClipLocator> &locators) const;
     QList<RemovalLayer> removalLayersForTrack(const Track &track) const;

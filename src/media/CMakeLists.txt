@@ -5,6 +5,12 @@ add_library(videoeditor_media STATIC
   probe/MediaProbe.cpp
   probe/FfmpegError.h
   probe/FfmpegError.cpp
+  analysis/MotionClassifier.h
+  analysis/MotionClassifier.cpp
+  analysis/LumaFrameConverter.h
+  analysis/LumaFrameConverter.cpp
+  analysis/SmartSpeedAnalyzer.h
+  analysis/SmartSpeedAnalyzer.cpp
   decode/D3D11Context.h
   decode/D3D11Context.cpp
   decode/SharedTextureRing.h
@@ -111,6 +117,7 @@ add_library(videoeditor_media STATIC
 target_include_directories(videoeditor_media PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/probe
+  ${CMAKE_CURRENT_SOURCE_DIR}/analysis
   ${CMAKE_CURRENT_SOURCE_DIR}/decode
   ${CMAKE_CURRENT_SOURCE_DIR}/proxy
   ${CMAKE_CURRENT_SOURCE_DIR}/cache

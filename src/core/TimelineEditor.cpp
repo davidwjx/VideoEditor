@@ -76,6 +76,61 @@ bool isGroupClip(const QString &trackId, const QString &clipId,
     return false;
 }
 
+bool smartSpeedFail(QString *error, const QString &message)
+{
+    if (error)
+        *error = message;
+    return false;
+}
+
+void putKeyframe(QList<VolumeKeyframe> &keyframes, int64_t timeUs, int volumeMilli)
+{
+    timeUs = qMax<int64_t>(0, timeUs);
+    for (VolumeKeyframe &keyframe : keyframes) {
+        if (keyframe.timeUs == timeUs) {
+            keyframe.volumeMilli = volumeMilli;
+            return;
+        }
+    }
+    keyframes.append({timeUs, volumeMilli});
+}
+
+AudioParams remappedAudio(const Clip &original, const SpeedSegment &segment,
+                          bool first, bool last)
+{
+    AudioParams result = original.audio;
+    result.fadeInUs = first ? original.audio.fadeInUs : 0;
+    result.fadeOutUs = last ? original.audio.fadeOutUs : 0;
+    result.keyframes.clear();
+    if (original.audio.keyframes.isEmpty())
+        return result;
+
+    auto addBoundary = [&](int64_t sourceUs) {
+        const int64_t originalLocalUs =
+            unscaleBySpeed(sourceUs - original.sourceInUs, original.speedMilli);
+        const int64_t localUs =
+            unscaleBySpeed(sourceUs - segment.sourceInUs, segment.speedMilli);
+        putKeyframe(result.keyframes, localUs,
+                    keyframeVolumeMilliAt(original, originalLocalUs));
+    };
+    addBoundary(segment.sourceInUs);
+    addBoundary(segment.sourceOutUs);
+    for (const VolumeKeyframe &keyframe : original.audio.keyframes) {
+        const int64_t sourceUs = original.sourceInUs
+            + scaleBySpeed(keyframe.timeUs, original.speedMilli);
+        if (sourceUs < segment.sourceInUs || sourceUs > segment.sourceOutUs)
+            continue;
+        const int64_t localUs =
+            unscaleBySpeed(sourceUs - segment.sourceInUs, segment.speedMilli);
+        putKeyframe(result.keyframes, localUs, keyframe.volumeMilli);
+    }
+    std::sort(result.keyframes.begin(), result.keyframes.end(),
+              [](const VolumeKeyframe &a, const VolumeKeyframe &b) {
+                  return a.timeUs < b.timeUs;
+              });
+    return result;
+}
+
 } // namespace
 
 TimelineEditor::TimelineEditor(ProjectDocument &document)
@@ -144,6 +199,73 @@ bool TimelineEditor::groupSpeed(const QList<ClipLocator> &group,
     if (!found)
         return false;
     *speedMilli = speed;
+    return true;
+}
+
+bool TimelineEditor::validateSmartSpeedTarget(const SmartSpeedTarget &target,
+                                               QString *error) const
+{
+    if (target.motionSpeedMilli < 250 || target.motionSpeedMilli > 1000
+        || target.nonMotionSpeedMilli < 1000
+        || target.nonMotionSpeedMilli > 4000) {
+        return smartSpeedFail(error, QStringLiteral("智能变速倍速参数无效。"));
+    }
+    const Track *selectedTrack = m_document.trackById(target.trackId);
+    if (!selectedTrack || selectedTrack->type != TrackType::Video
+        || !findClip(target.trackId, target.clipId)) {
+        return smartSpeedFail(error, QStringLiteral("请选择仍然存在的视频片段。"));
+    }
+    if (target.group.isEmpty()
+        || target.originalClips.size() != target.group.size()
+        || target.assetPaths.size() != target.group.size()
+        || linkGroup(target.trackId, target.clipId) != target.group) {
+        return smartSpeedFail(error, QStringLiteral("智能变速目标或链接关系已改变。"));
+    }
+
+    const Clip &reference = target.originalClips.first();
+    bool foundSelected = false;
+    QSet<QString> uniqueMembers;
+    for (int i = 0; i < target.group.size(); ++i) {
+        const ClipLocator &locator = target.group.at(i);
+        const Clip &original = target.originalClips.at(i);
+        const Track *track = m_document.trackById(locator.trackId);
+        const Clip *current = findClip(locator.trackId, locator.clipId);
+        if (!track || track->locked)
+            return smartSpeedFail(error, QStringLiteral("请先解锁智能变速相关轨道。"));
+        if (!current || *current != original
+            || locator.clipId != original.id || locator.trackId.isEmpty()) {
+            return smartSpeedFail(error, QStringLiteral("分析期间片段已修改，请重新分析。"));
+        }
+        const QString memberKey = locator.trackId + QLatin1Char('\n') + locator.clipId;
+        if (uniqueMembers.contains(memberKey))
+            return smartSpeedFail(error, QStringLiteral("智能变速链接组包含重复片段。"));
+        uniqueMembers.insert(memberKey);
+        if (original.sourceInUs != reference.sourceInUs
+            || original.sourceOutUs != reference.sourceOutUs
+            || original.timelineStartUs != reference.timelineStartUs
+            || original.speedMilli != reference.speedMilli) {
+            return smartSpeedFail(error,
+                                  QStringLiteral("链接音视频必须有相同源区间、起点和倍速。"));
+        }
+        if (!original.removalLayerId.isEmpty())
+            return smartSpeedFail(error,
+                                  QStringLiteral("请先移除片段的 AI 消除层，再使用智能变速。"));
+        const Asset *asset = m_document.project().assetById(original.assetId);
+        if (!asset || asset->path.isEmpty() || asset->path != target.assetPaths.at(i))
+            return smartSpeedFail(error, QStringLiteral("分析期间片段素材已替换，请重新分析。"));
+        if (locator.trackId == target.trackId && locator.clipId == target.clipId) {
+            foundSelected = true;
+            if (target.assetPath != asset->path)
+                return smartSpeedFail(error, QStringLiteral("智能变速目标素材路径无效。"));
+        }
+    }
+    if (!foundSelected || reference.sourceInUs < 0
+        || reference.sourceOutUs <= reference.sourceInUs
+        || reference.timelineStartUs < 0) {
+        return smartSpeedFail(error, QStringLiteral("智能变速目标或源区间无效。"));
+    }
+    if (error)
+        error->clear();
     return true;
 }
 
@@ -546,6 +668,123 @@ void TimelineEditor::splitClip(const QString &trackId, const QString &clipId,
         }
     }
     pushEdits(QStringLiteral("分割片段"), edits, addedLayers, {});
+}
+
+std::optional<SmartSpeedTarget> TimelineEditor::smartSpeedTarget(
+    const QString &trackId, const QString &clipId, QString *error) const
+{
+    const Track *track = m_document.trackById(trackId);
+    const Clip *clip = findClip(trackId, clipId);
+    if (!track || track->type != TrackType::Video || !clip) {
+        smartSpeedFail(error, QStringLiteral("请选中一个有效的视频片段。"));
+        return std::nullopt;
+    }
+
+    SmartSpeedTarget target;
+    target.trackId = trackId;
+    target.clipId = clipId;
+    target.group = linkGroup(trackId, clipId);
+    for (const ClipLocator &locator : target.group) {
+        const Clip *member = findClip(locator.trackId, locator.clipId);
+        if (!member) {
+            smartSpeedFail(error, QStringLiteral("智能变速链接成员已不存在。"));
+            return std::nullopt;
+        }
+        target.originalClips.append(*member);
+        const Asset *asset = m_document.project().assetById(member->assetId);
+        target.assetPaths.append(asset ? asset->path : QString());
+    }
+    target.assetPath = m_document.project().assetById(clip->assetId)
+        ? m_document.project().assetById(clip->assetId)->path : QString();
+    if (!validateSmartSpeedTarget(target, error))
+        return std::nullopt;
+    return target;
+}
+
+bool TimelineEditor::applySmartSpeed(const SmartSpeedTarget &target,
+                                     const QList<SpeedSegment> &segments,
+                                     QString *error)
+{
+    if (!validateSmartSpeedTarget(target, error))
+        return false;
+    const Clip &reference = target.originalClips.first();
+    if (segments.isEmpty()
+        || segments.first().sourceInUs != reference.sourceInUs
+        || segments.last().sourceOutUs != reference.sourceOutUs) {
+        return smartSpeedFail(error, QStringLiteral("智能变速区段必须完整覆盖源区间。"));
+    }
+
+    const int64_t frameUs = oneFrameUs(m_document);
+    QList<int64_t> timelineStarts;
+    QList<QString> segmentLinkIds;
+    int64_t timelineStart = reference.timelineStartUs;
+    for (int i = 0; i < segments.size(); ++i) {
+        const SpeedSegment &segment = segments.at(i);
+        if (segment.sourceOutUs <= segment.sourceInUs
+            || segment.sourceInUs < reference.sourceInUs
+            || segment.sourceOutUs > reference.sourceOutUs
+            || (i > 0 && segment.sourceInUs != segments.at(i - 1).sourceOutUs)
+            || (segment.speedMilli != target.motionSpeedMilli
+                && segment.speedMilli != target.nonMotionSpeedMilli)) {
+            return smartSpeedFail(error, QStringLiteral("智能变速区段连续、非空且倍速必须匹配参数。"));
+        }
+        const int64_t durationUs =
+            unscaleBySpeed(segment.sourceOutUs - segment.sourceInUs,
+                           segment.speedMilli);
+        if (durationUs < frameUs)
+            return smartSpeedFail(error, QStringLiteral("智能变速区段过短，不足一帧。"));
+        timelineStarts.append(timelineStart);
+        timelineStart += durationUs;
+        if (reference.linkId.isEmpty())
+            segmentLinkIds.append(QString());
+        else if (i == 0)
+            segmentLinkIds.append(reference.linkId);
+        else
+            segmentLinkIds.append(uniqueLinkId());
+    }
+
+    QList<TrackEdit> edits;
+    QHash<QString, int> editIndexByTrack;
+    for (int memberIndex = 0; memberIndex < target.group.size(); ++memberIndex) {
+        const ClipLocator &locator = target.group.at(memberIndex);
+        const Track *track = m_document.trackById(locator.trackId);
+        if (!track)
+            return smartSpeedFail(error, QStringLiteral("智能变速相关轨道已不存在。"));
+        if (!editIndexByTrack.contains(locator.trackId)) {
+            editIndexByTrack.insert(locator.trackId, edits.size());
+            edits.append(snapshotTrack(*track));
+        }
+        TrackEdit &edit = edits[editIndexByTrack.value(locator.trackId)];
+        const int originalIndex = edit.afterClips.indexOf(target.originalClips.at(memberIndex));
+        if (originalIndex < 0)
+            return smartSpeedFail(error, QStringLiteral("智能变速目标在当前轨道中已改变。"));
+
+        const Clip &original = target.originalClips.at(memberIndex);
+        QList<Clip> replacements;
+        replacements.reserve(segments.size());
+        for (int segmentIndex = 0; segmentIndex < segments.size(); ++segmentIndex) {
+            const SpeedSegment &segment = segments.at(segmentIndex);
+            Clip generated = original;
+            if (segmentIndex > 0)
+                generated.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            generated.linkId = segmentLinkIds.at(segmentIndex);
+            generated.sourceInUs = segment.sourceInUs;
+            generated.sourceOutUs = segment.sourceOutUs;
+            generated.timelineStartUs = timelineStarts.at(segmentIndex);
+            generated.speedMilli = segment.speedMilli;
+            generated.preservePitch = false;
+            generated.audio = remappedAudio(original, segment, segmentIndex == 0,
+                                            segmentIndex == segments.size() - 1);
+            replacements.append(generated);
+        }
+        edit.afterClips.removeAt(originalIndex);
+        for (int i = 0; i < replacements.size(); ++i)
+            edit.afterClips.insert(originalIndex + i, replacements.at(i));
+    }
+    pushEdits(QStringLiteral("智能变速"), edits);
+    if (error)
+        error->clear();
+    return true;
 }
 
 void TimelineEditor::deleteClip(const QString &trackId, const QString &clipId,

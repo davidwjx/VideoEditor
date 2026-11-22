@@ -281,3 +281,79 @@ TEST(ClipVideoSource, AcceptsSharedConverters)
     EXPECT_NE(a->frameAt(0, &error), nullptr);
     EXPECT_NE(b->frameAt(0, &error), nullptr);
 }
+
+TEST(ClipVideoSource, SequentialHalfSpeedTargetsNeverReuseExpiredFrame)
+{
+    QString error;
+    auto context = createContext(&error);
+    if (!context)
+        GTEST_SKIP() << "D3D11 unavailable: " << error.toStdString();
+    const Asset asset = assetFor(fixture(QStringLiteral("motion8s.mp4")));
+    ASSERT_TRUE(asset.info.supported);
+    auto source = ClipVideoSource::open(asset, *context, QString(), &error);
+    ASSERT_TRUE(source) << error.toStdString();
+
+    for (int64_t outputFrame = 0; outputFrame <= 150; ++outputFrame) {
+        const int64_t localUs = framesToMicros(outputFrame, Rational{30, 1});
+        const int64_t targetUs = 4'000'000 + scaleBySpeed(localUs, 500);
+        const DecodedFrame *frame = source->frameAt(targetUs, &error);
+        ASSERT_NE(frame, nullptr) << error.toStdString();
+        const int64_t expectedSourceFrame = targetUs * 30 / 1'000'000;
+        const int64_t expectedPtsUs =
+            framesToMicros(expectedSourceFrame, Rational{30, 1});
+        EXPECT_EQ(frame->ptsUs, expectedPtsUs)
+            << "output frame " << outputFrame << " requested source "
+            << targetUs << " us";
+    }
+}
+
+TEST(ClipVideoSource, SequentialHalfSpeedPixelsMatchFreshSeek)
+{
+    QString error;
+    auto context = createContext(&error);
+    if (!context)
+        GTEST_SKIP() << "D3D11 unavailable: " << error.toStdString();
+    const Asset asset = assetFor(fixture(QStringLiteral("motion8s.mp4")));
+    ASSERT_TRUE(asset.info.supported);
+    auto sequential = ClipVideoSource::open(asset, *context, QString(), &error);
+    auto fresh = ClipVideoSource::open(asset, *context, QString(), &error);
+    ASSERT_TRUE(sequential) << error.toStdString();
+    ASSERT_TRUE(fresh) << error.toStdString();
+
+    const DecodedFrame *sequentialFrame = nullptr;
+    for (int64_t outputFrame = 0; outputFrame <= 124; ++outputFrame) {
+        const int64_t localUs = framesToMicros(outputFrame, Rational{30, 1});
+        const int64_t targetUs = 4'000'000 + scaleBySpeed(localUs, 500);
+        sequentialFrame = sequential->frameAt(targetUs, &error);
+        ASSERT_NE(sequentialFrame, nullptr) << error.toStdString();
+    }
+    ASSERT_NE(sequentialFrame, nullptr);
+    const DecodedFrame *freshFrame = fresh->frameAt(6'066'667, &error);
+    ASSERT_NE(freshFrame, nullptr) << error.toStdString();
+    EXPECT_EQ(sequentialFrame->ptsUs, freshFrame->ptsUs);
+    const std::vector<uint8_t> sequentialPixels =
+        readbackTexture(*context, sequentialFrame->texture, &error);
+    const std::vector<uint8_t> freshPixels =
+        readbackTexture(*context, freshFrame->texture, &error);
+    ASSERT_FALSE(sequentialPixels.empty()) << error.toStdString();
+    ASSERT_FALSE(freshPixels.empty()) << error.toStdString();
+    EXPECT_EQ(sequentialPixels, freshPixels);
+}
+
+TEST(ClipVideoSource, FreshSeekReturnsFrameCoveringNonFrameAlignedTarget)
+{
+    QString error;
+    auto context = createContext(&error);
+    if (!context)
+        GTEST_SKIP() << "D3D11 unavailable: " << error.toStdString();
+    const Asset asset = assetFor(fixture(QStringLiteral("motion8s.mp4")));
+    ASSERT_TRUE(asset.info.supported);
+    auto source = ClipVideoSource::open(asset, *context, QString(), &error);
+    ASSERT_TRUE(source) << error.toStdString();
+
+    // This instant is covered by the 6.033 s frame; the following frame starts
+    // at 6.067 s. Seeking must obey the same covering-window rule as playback.
+    const DecodedFrame *frame = source->frameAt(6'058'334, &error);
+    ASSERT_NE(frame, nullptr) << error.toStdString();
+    EXPECT_EQ(frame->ptsUs, 6'033'333);
+}

@@ -24,30 +24,7 @@ float clipGainAt(const Clip &clip, int64_t localTimeUs)
         return 0.0f;
 
     float gain = float(clip.audio.volumeMilli) / 1000.0f;
-
-    const QList<VolumeKeyframe> &keyframes = clip.audio.keyframes;
-    if (!keyframes.isEmpty()) {
-        float keyframeGain = float(keyframes.first().volumeMilli) / 1000.0f;
-        if (localTimeUs >= keyframes.last().timeUs) {
-            keyframeGain = float(keyframes.last().volumeMilli) / 1000.0f;
-        } else if (localTimeUs > keyframes.first().timeUs) {
-            for (int i = 1; i < keyframes.size(); ++i) {
-                if (localTimeUs <= keyframes.at(i).timeUs) {
-                    const VolumeKeyframe &a = keyframes.at(i - 1);
-                    const VolumeKeyframe &b = keyframes.at(i);
-                    const double span = double(b.timeUs - a.timeUs);
-                    const double t = span > 0.0
-                        ? double(localTimeUs - a.timeUs) / span
-                        : 1.0;
-                    keyframeGain = float((a.volumeMilli
-                                          + (b.volumeMilli - a.volumeMilli) * t)
-                                         / 1000.0);
-                    break;
-                }
-            }
-        }
-        gain *= keyframeGain;
-    }
+    gain *= float(keyframeVolumeMilliAt(clip, localTimeUs)) / 1000.0f;
 
     const int64_t durationUs = qMax<int64_t>(1, clip.timelineDurationUs());
     if (clip.audio.fadeInUs > 0 && localTimeUs < clip.audio.fadeInUs) {

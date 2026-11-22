@@ -105,6 +105,10 @@ AppController::AppController(QObject *parent, QString recoveryPath,
     connect(m_timeline, &TimelineController::editFailed, this,
             &AppController::setLastError);
 
+    m_smartSpeed = std::make_unique<SmartSpeedController>(*m_document);
+    connect(m_smartSpeed.get(), &SmartSpeedController::applied,
+            m_timeline, &TimelineController::selectClip);
+
     // The export controller reads the document lazily; only an export freezes
     // it. Keep one instance for the lifetime of the window so QML bindings and
     // in-flight exports share the same state.
@@ -430,6 +434,7 @@ AppController::AppController(QObject *parent, QString recoveryPath,
 
 AppController::~AppController()
 {
+    m_smartSpeed.reset();
     // Join the live preview worker and release the provider before the preview
     // compositor is destroyed. Export never saw this provider.
     m_liveRefreshTimer.stop();

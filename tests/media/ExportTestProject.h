@@ -183,6 +183,51 @@ inline Project makeFlatColorProject(const QString &fixtureDir)
     return project;
 }
 
+// Eight-second smart-speed acceptance project with aligned linked A/V clips.
+inline Project makeSmartSpeedExportProject(const QString &fixtureDir)
+{
+    Project project;
+    project.name = QStringLiteral("智能变速验收工程");
+    project.timeline.width = 320;
+    project.timeline.height = 180;
+    project.timeline.fps = Rational{30, 1};
+    project.timeline.sampleRate = 48000;
+
+    Asset video;
+    video.id = QStringLiteral("v1");
+    video.path = QDir(fixtureDir).filePath(QStringLiteral("motion8s.mp4"));
+    if (const auto probed = MediaProbe::probe(video.path))
+        video.info = *probed;
+    project.assets.append(video);
+
+    Asset audio;
+    audio.id = QStringLiteral("a1");
+    audio.path = QDir(fixtureDir).filePath(QStringLiteral("bgm.m4a"));
+    if (const auto probed = MediaProbe::probe(audio.path))
+        audio.info = *probed;
+    project.assets.append(audio);
+
+    project.ensureDefaultTracks();
+    for (Track &track : project.tracks) {
+        Clip clip;
+        clip.linkId = QStringLiteral("smart-link");
+        clip.sourceInUs = 0;
+        clip.sourceOutUs = 8'000'000;
+        clip.timelineStartUs = 0;
+        if (track.type == TrackType::Video) {
+            clip.id = QStringLiteral("vc1");
+            clip.assetId = video.id;
+        } else if (track.type == TrackType::Audio) {
+            clip.id = QStringLiteral("ac1");
+            clip.assetId = audio.id;
+        } else {
+            continue;
+        }
+        track.clips.append(clip);
+    }
+    return project;
+}
+
 // Peak signal-to-noise ratio over the RGB channels of two tightly packed
 // RGBA8 frames. Identical frames return 99 dB (the brief's sentinel).
 inline double psnrRgba(const std::vector<uint8_t> &a,

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <atomic>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -14,12 +15,15 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScopedPointer>
+#include <QSignalSpy>
+#include <QThread>
 #include <QTest>
 #include <QUrl>
 
 #include "AppController.h"
 #include "AudioSink.h"
 #include "PreviewController.h"
+#include "SmartSpeedController.h"
 #include "ExportController.h"
 #include "TimelineController.h"
 #include "TimelineModel.h"
@@ -1387,4 +1391,132 @@ TEST(TimelineQml, QuestionMarkOpensShortcutHelp)
     QTest::qWait(100);
     EXPECT_TRUE(help->property("opened").toBool())
         << "the ? key must open the shortcut-help dialog";
+}
+
+TEST(TimelineQml, SmartSpeedControlsApplyAndUndoThroughRealWindow)
+{
+    const QString path = fixture(QStringLiteral("h264.mp4"));
+    if (!QFileInfo::exists(path))
+        GTEST_SKIP() << "missing h264.mp4";
+    registerPreviewType();
+    AppController controller(nullptr, QString(), nullSinkFactory());
+    controller.importUrls({QUrl::fromLocalFile(path)});
+    const QString assetId = controller.document()->project().assets.first().id;
+    const QString clipId = controller.timeline()->addAssetToTimeline(
+        assetId, QStringLiteral("track-v1"), 0);
+    ASSERT_FALSE(clipId.isEmpty());
+    controller.timeline()->selectClip(clipId);
+    controller.smartSpeed()->setAnalyzerForTest(
+        [](const QString &, int64_t inUs, int64_t outUs,
+           const MotionAnalysisParams &params, const std::function<bool()> &,
+           const std::function<void(int)> &progress) {
+            if (progress)
+                progress(50);
+            const int64_t middle = inUs + (outUs - inUs) / 2;
+            return MotionAnalysisResult{
+                {{inUs, middle, params.nonMotionSpeedMilli},
+                 {middle, outUs, params.motionSpeedMilli}}, false, {}};
+        });
+    QSignalSpy finished(controller.smartSpeed(), &SmartSpeedController::finished);
+
+    QQmlEngine engine;
+    QScopedPointer<QObject> root;
+    QQuickWindow *window = showMainWindow(engine, controller, root);
+    ASSERT_NE(window, nullptr);
+    QQuickItem *toggle = findItem(window, QStringLiteral("smart-speed-toggle"));
+    ASSERT_NE(toggle, nullptr);
+    clickItem(window, toggle);
+
+    QQuickItem *motion = findItem(window, QStringLiteral("smart-speed-motion"));
+    QQuickItem *nonMotion = findItem(window, QStringLiteral("smart-speed-nonmotion"));
+    QQuickItem *sensitivity = findItem(window, QStringLiteral("smart-speed-sensitivity"));
+    QQuickItem *minimum = findItem(window, QStringLiteral("smart-speed-minimum"));
+    ASSERT_NE(motion, nullptr);
+    ASSERT_NE(nonMotion, nullptr);
+    ASSERT_NE(sensitivity, nullptr);
+    ASSERT_NE(minimum, nullptr);
+    EXPECT_EQ(motion->property("currentText").toString(), QStringLiteral("0.5x"));
+    EXPECT_EQ(nonMotion->property("currentText").toString(), QStringLiteral("2x"));
+    EXPECT_EQ(sensitivity->property("value").toInt(), 3);
+    EXPECT_EQ(minimum->property("value").toInt(), 1000);
+
+    const int undoBefore = controller.document()->undoStack()->index();
+    QQuickItem *start = findItem(window, QStringLiteral("smart-speed-start"));
+    ASSERT_NE(start, nullptr);
+    clickItem(window, start);
+    QTRY_COMPARE(finished.count(), 1);
+    EXPECT_TRUE(finished.at(0).at(0).toBool())
+        << controller.smartSpeed()->statusText().toStdString();
+    EXPECT_EQ(controller.document()->trackById(QStringLiteral("track-v1"))->clips.size(), 2);
+    EXPECT_EQ(controller.document()->trackById(QStringLiteral("track-a1"))->clips.size(), 2);
+    EXPECT_EQ(controller.timeline()->selectedClipId(), clipId);
+    EXPECT_EQ(controller.document()->undoStack()->index(), undoBefore + 1);
+
+    clickItem(window, findItem(window, QStringLiteral("undo-button")));
+    QTRY_VERIFY(controller.document()->trackById(QStringLiteral("track-v1"))
+                    ->clips.size() == 1);
+    EXPECT_EQ(controller.document()->trackById(QStringLiteral("track-a1"))->clips.size(), 1);
+}
+
+TEST(TimelineQml, SmartSpeedCancelAndInvalidEntryLeaveProjectUnchanged)
+{
+    const QString path = fixture(QStringLiteral("h264.mp4"));
+    if (!QFileInfo::exists(path))
+        GTEST_SKIP() << "missing h264.mp4";
+    registerPreviewType();
+    AppController controller(nullptr, QString(), nullSinkFactory());
+    controller.importUrls({QUrl::fromLocalFile(path)});
+    const QString assetId = controller.document()->project().assets.first().id;
+    const QString clipId = controller.timeline()->addAssetToTimeline(
+        assetId, QStringLiteral("track-v1"), 0);
+    ASSERT_FALSE(clipId.isEmpty());
+    controller.timeline()->selectClip(clipId);
+    auto started = std::make_shared<std::atomic_bool>(false);
+    controller.smartSpeed()->setAnalyzerForTest(
+        [started](const QString &, int64_t, int64_t,
+                  const MotionAnalysisParams &, const std::function<bool()> &cancel,
+                  const std::function<void(int)> &progress) {
+            started->store(true);
+            if (progress)
+                progress(20);
+            while (!cancel || !cancel())
+                QThread::msleep(2);
+            return MotionAnalysisResult{{}, true, {}};
+        });
+
+    QQmlEngine engine;
+    QScopedPointer<QObject> root;
+    QQuickWindow *window = showMainWindow(engine, controller, root);
+    ASSERT_NE(window, nullptr);
+    clickItem(window, findItem(window, QStringLiteral("smart-speed-toggle")));
+    QQuickItem *start = findItem(window, QStringLiteral("smart-speed-start"));
+    ASSERT_NE(start, nullptr);
+    const Project before = controller.document()->project();
+    clickItem(window, start);
+    QTRY_VERIFY(started->load());
+    QQuickItem *cancel = findItem(window, QStringLiteral("smart-speed-cancel"));
+    ASSERT_NE(cancel, nullptr);
+    EXPECT_TRUE(cancel->isVisible());
+    EXPECT_TRUE(cancel->isEnabled());
+    clickItem(window, cancel);
+    QTRY_VERIFY(!controller.smartSpeed()->running());
+    EXPECT_EQ(controller.document()->project(), before);
+
+    QQuickItem *motion = findItem(window, QStringLiteral("smart-speed-motion"));
+    ASSERT_NE(motion, nullptr);
+    auto *editor = qobject_cast<QQuickItem *>(
+        motion->property("contentItem").value<QObject *>());
+    ASSERT_NE(editor, nullptr);
+    editor->forceActiveFocus();
+    QTest::qWait(50);
+    QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(window, Qt::Key_1);
+    QTest::keyClick(window, Qt::Key_Period);
+    QTest::keyClick(window, Qt::Key_5);
+    QTest::keyClick(window, Qt::Key_X);
+    QTest::keyClick(window, Qt::Key_Return);
+    clickItem(window, start);
+    EXPECT_FALSE(controller.smartSpeed()->running());
+    EXPECT_TRUE(controller.smartSpeed()->statusText().contains(QStringLiteral("0.25")));
+    EXPECT_EQ(controller.document()->project(), before);
 }

@@ -18,6 +18,7 @@
 #include "ProjectStore.h"
 #include "RemovalController.h"
 #include "RemovalTestProject.h"
+#include "SmartSpeedController.h"
 
 using namespace VideoEditor;
 
@@ -501,4 +502,17 @@ TEST(MediaListModel, ExposesRolesForImportedFixture)
     EXPECT_EQ(role(MediaListModel::ResolutionRole).toString(), QStringLiteral("640×360"));
     EXPECT_EQ(role(MediaListModel::DurationRole).toString(), QStringLiteral("00:00:02.000"));
     EXPECT_TRUE(role(MediaListModel::ProxyPathRole).toString().isEmpty());
+}
+
+TEST(AppController, SmartSpeedControllerHasStableOwnershipAndDefaults)
+{
+    AppController controller(nullptr, {}, nullSinkFactory());
+    SmartSpeedController *smartSpeed = controller.smartSpeed();
+    ASSERT_NE(smartSpeed, nullptr);
+    EXPECT_EQ(controller.smartSpeed(), smartSpeed);
+    EXPECT_EQ(smartSpeed->motionSpeedMilli(), 500);
+    EXPECT_EQ(smartSpeed->nonMotionSpeedMilli(), 2000);
+    EXPECT_EQ(smartSpeed->sensitivity(), 3);
+    EXPECT_EQ(smartSpeed->minSegmentMs(), 1000);
+    EXPECT_FALSE(smartSpeed->running());
 }

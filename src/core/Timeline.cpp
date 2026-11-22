@@ -112,4 +112,29 @@ int64_t sourceTimeAt(const Clip &clip, int64_t timelineUs)
     return qBound(clip.sourceInUs, sourceUs, clip.sourceOutUs);
 }
 
+int keyframeVolumeMilliAt(const Clip &clip, int64_t localTimeUs)
+{
+    const QList<VolumeKeyframe> &keyframes = clip.audio.keyframes;
+    if (keyframes.isEmpty())
+        return 1000;
+    if (localTimeUs <= keyframes.first().timeUs)
+        return keyframes.first().volumeMilli;
+    for (int i = 1; i < keyframes.size(); ++i) {
+        const VolumeKeyframe &a = keyframes.at(i - 1);
+        const VolumeKeyframe &b = keyframes.at(i);
+        if (localTimeUs > b.timeUs)
+            continue;
+        const int64_t span = b.timeUs - a.timeUs;
+        if (span <= 0)
+            continue;
+        const int64_t numerator =
+            int64_t(b.volumeMilli - a.volumeMilli) * (localTimeUs - a.timeUs);
+        const int64_t delta = numerator >= 0
+            ? (numerator + span / 2) / span
+            : -((-numerator + span / 2) / span);
+        return qBound(0, int(a.volumeMilli + delta), 2000);
+    }
+    return keyframes.last().volumeMilli;
+}
+
 } // namespace VideoEditor

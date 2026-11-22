@@ -12,6 +12,7 @@ ColumnLayout {
     spacing: 5
 
     property bool advancedOpen: false
+    property bool smartSpeedOpen: false
 
     readonly property var clip: Timeline.selectedClip
     readonly property var speedValues: [250, 500, 1000, 1500, 2000, 4000]
@@ -162,6 +163,155 @@ ColumnLayout {
                 return index < 0 ? speedBox.model.length - 1 : index
             }
             when: !speedBox.pressed && !speedBox.activeFocus
+        }
+    }
+
+    Button {
+        id: smartSpeedToggle
+        objectName: "smart-speed-toggle"
+        visible: inspector.hasClip() && !inspector.isAudioClip()
+        checkable: true
+        text: checked ? "智能变速 ▾" : "智能变速 ▸"
+        onClicked: inspector.smartSpeedOpen = checked
+        ToolTip.visible: hovered
+        ToolTip.text: "按画面运动自动拆分为不同倍速的片段"
+    }
+
+    ColumnLayout {
+        id: smartSpeedPanel
+        visible: inspector.smartSpeedOpen && inspector.hasClip()
+                 && !inspector.isAudioClip()
+        Layout.fillWidth: true
+        spacing: 5
+
+        GridLayout {
+            columns: 2
+            Layout.fillWidth: true
+            columnSpacing: 8
+            rowSpacing: 4
+
+            Label { text: "运动区"; color: "#cccccc" }
+            ComboBox {
+                id: smartMotion
+                objectName: "smart-speed-motion"
+                Layout.fillWidth: true
+                editable: true
+                enabled: !App.smartSpeed.running
+                model: ["0.25x", "0.5x", "0.75x", "1x"]
+                onActivated: App.smartSpeed.motionSpeedMilli =
+                                 Math.round(parseFloat(model[index]) * 1000)
+                onAccepted: {
+                    const value = parseFloat(editText)
+                    App.smartSpeed.motionSpeedMilli =
+                        isFinite(value) ? Math.round(value * 1000) : 0
+                }
+                Binding {
+                    target: smartMotion
+                    property: "currentIndex"
+                    value: smartMotion.model.indexOf(
+                               inspector.formatSpeed(App.smartSpeed.motionSpeedMilli))
+                    when: !smartMotion.activeFocus && !smartMotion.pressed
+                }
+            }
+
+            Label { text: "非运动区"; color: "#cccccc" }
+            ComboBox {
+                id: smartNonMotion
+                objectName: "smart-speed-nonmotion"
+                Layout.fillWidth: true
+                editable: true
+                enabled: !App.smartSpeed.running
+                model: ["1x", "1.5x", "2x", "3x", "4x"]
+                onActivated: App.smartSpeed.nonMotionSpeedMilli =
+                                 Math.round(parseFloat(model[index]) * 1000)
+                onAccepted: {
+                    const value = parseFloat(editText)
+                    App.smartSpeed.nonMotionSpeedMilli =
+                        isFinite(value) ? Math.round(value * 1000) : 0
+                }
+                Binding {
+                    target: smartNonMotion
+                    property: "currentIndex"
+                    value: smartNonMotion.model.indexOf(
+                               inspector.formatSpeed(App.smartSpeed.nonMotionSpeedMilli))
+                    when: !smartNonMotion.activeFocus && !smartNonMotion.pressed
+                }
+            }
+
+            Label { text: "运动灵敏度"; color: "#cccccc" }
+            SpinBox {
+                id: smartSensitivity
+                objectName: "smart-speed-sensitivity"
+                from: 1
+                to: 5
+                enabled: !App.smartSpeed.running
+                onValueModified: App.smartSpeed.sensitivity = value
+                Binding {
+                    target: smartSensitivity
+                    property: "value"
+                    value: App.smartSpeed.sensitivity
+                    when: !smartSensitivity.activeFocus
+                }
+            }
+
+            Label { text: "最短区段"; color: "#cccccc" }
+            SpinBox {
+                id: smartMinimum
+                objectName: "smart-speed-minimum"
+                from: 500
+                to: 5000
+                stepSize: 500
+                enabled: !App.smartSpeed.running
+                textFromValue: function(value) {
+                    return (value / 1000).toFixed(1) + " 秒"
+                }
+                valueFromText: function(text) {
+                    return Math.round(parseFloat(text) * 1000)
+                }
+                onValueModified: App.smartSpeed.minSegmentMs = value
+                Binding {
+                    target: smartMinimum
+                    property: "value"
+                    value: App.smartSpeed.minSegmentMs
+                    when: !smartMinimum.activeFocus
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Button {
+                id: smartSpeedStart
+                objectName: "smart-speed-start"
+                visible: !App.smartSpeed.running
+                enabled: inspector.hasClip() && !inspector.isAudioClip()
+                text: "分析并应用"
+                highlighted: true
+                onClicked: App.smartSpeed.start(Timeline.selectedClipId)
+            }
+            Button {
+                objectName: "smart-speed-cancel"
+                visible: App.smartSpeed.running
+                text: "取消"
+                onClicked: App.smartSpeed.cancel()
+            }
+        }
+        ProgressBar {
+            objectName: "smart-speed-progress"
+            visible: App.smartSpeed.running
+            Layout.fillWidth: true
+            from: 0
+            to: 100
+            value: App.smartSpeed.progress
+        }
+        Label {
+            objectName: "smart-speed-status"
+            visible: text.length > 0
+            text: App.smartSpeed.statusText
+            color: "#a9a9a9"
+            wrapMode: Text.WordWrap
+            font.pixelSize: 11
+            Layout.fillWidth: true
         }
     }
 

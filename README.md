@@ -111,6 +111,9 @@ build/windows-x64-release/Release/VideoEditor.exe
 ### 变速
 
 - 检查器提供 0.25x、0.5x、1x、1.5x、2x、4x，也可直接输入自定义速度（0.25–4x）；“保持音高”默认关闭，可勾选启用 OLA 时域伸缩。
+- “智能变速”可在后台分析选中视频的运动幅度：运动区默认 0.5x、非运动区默认 2x；运动/非运动倍速（0.25–1x / 1–4x）、1–5 档运动灵敏度和 0.5–5 秒最短区段均可调。分析完全在本地进行，不识别剧情语义，可显示进度并取消。
+- 分析成功后自动拆成多个普通片段，链接原声同步拆分并采用自然变调；每个片段仍可独立调速、裁切、分割和移动，整次智能变速只需一次撤销。预览与导出使用同一结果。
+- 智能变速不波纹移动其他片段或字幕；分析期间修改目标或链接音频会丢弃过期结果，失败/取消不修改工程。带 M4 AI 消除层的片段需先移除消除层。
 - 变速后片段时长按速度重新映射，仍可继续裁切、分割、移动与撤销；链接的音视频对保持同步。
 
 ## M3 导出
@@ -181,8 +184,8 @@ ctest --preset windows-x64-release --output-on-failure
 ```
 
 - `core_tests`、`media_tests`、`app_tests`、`ui_tests`、`render_tests` 为 GoogleTest 单元/集成测试，不需要桌面会话；`TimelineIntegration` 覆盖保存/重载与 100 步撤销，`AppController.SelftestTimelineBuildsThreeVideoTwoAudioOneSubtitleProject` 校验多轨自检工程结构。
-- `export_tests`（标签 `gpu`）覆盖导出格式矩阵（三种编码 + AAC）、预览/离线合成分辨率一致性、字幕烧录与 SRT 边车、音频限幅、取消/续跑/磁盘不足/中文路径，以及 1080p30 硬件 H.264 ≥1× 实时门禁。需要 D3D11 设备；某编码器不可用时对应用例 `GTEST_SKIP`，没有硬件时 H.265 的“禁用并说明原因”仍会执行。
-- `app_qml_tests`（CTest 名 `TimelineQml`）加载 `Main.qml` 并通过真实 Qt Quick 事件链验证拖拽、裁切、空格播放、`Ctrl+B` 分割、`Delete` 删除字幕/片段、撤销/重做、逐帧、文本焦点守卫、一键字幕聚焦、BGM 独立轨、右键菜单、进度披露与播放头跟随；`export_qml_tests`（CTest 名 `ExportQml`）校验导出入口、预设/高级选项布局与 H.265 禁用原因。
+- `export_tests`（标签 `gpu`）覆盖导出格式矩阵（三种编码 + AAC）、预览/离线合成分辨率一致性、字幕烧录与 SRT 边车、音频限幅、取消/续跑/磁盘不足/中文路径，以及 1080p30 硬件 H.264 ≥1× 实时门禁。`SmartSpeedExport` 另用真实静止/运动素材校验智能变速后的预览/导出像素、输出帧数和音画时差。需要 D3D11 设备；某编码器不可用时对应用例 `GTEST_SKIP`，没有硬件时 H.265 的“禁用并说明原因”仍会执行。
+- `app_qml_tests`（CTest 名 `TimelineQml`）加载 `Main.qml` 并通过真实 Qt Quick 事件链验证拖拽、裁切、空格播放、`Ctrl+B` 分割、`Delete` 删除字幕/片段、撤销/重做、逐帧、文本焦点守卫、一键字幕聚焦、BGM 独立轨、右键菜单、进度披露、智能变速参数/取消/撤销与播放头跟随；`export_qml_tests`（CTest 名 `ExportQml`）校验导出入口、预设/高级选项布局与 H.265 禁用原因。
 - `preview_*` 为端到端预览自检：打开各格式素材，在 Qt Quick 窗口中呈现首帧后退出。成功时通过 `qInfo` 打印 `SELFTEST_FRAME_OK`；GUI 子系统构建中该日志可能不会出现在终端，应以退出码 0 为准。它们需要交互式桌面会话与可用的 D3D11 设备；无桌面会话时通常由应用内部的 15 秒定时器以退出码 2 结束，而不是 CTest 的 30 秒超时。
 - `preview_selftest` 是 `h264.mp4` 的原有自检；`preview_h264` 为同一素材的格式自检别名。
 - `timeline_selftest`（`VideoEditor --selftest-timeline`）用测试素材构造 1920×1080 的 3 视频轨 + 2 音频轨 + 1 字幕轨工程，播放并在呈现 30 帧后以 0 退出，内部 15 秒超时以 2 退出。
@@ -197,7 +200,7 @@ ctest --preset windows-x64-release -R "export_selftest|Export" --output-on-failu
 
 ## 测试素材
 
-测试素材位于 `tests/fixtures/`。重新生成时使用带 libx264/libx265 的 GPL FFmpeg CLI（仅用于生成素材）：
+测试素材位于 `tests/fixtures/`。其中 `motion8s.mp4` 是智能变速验收素材：前 4 秒静止、后 4 秒运动，带 AAC 音轨；`lowfps5.mp4` 用于验证低帧率最近帧采样不会重复 PTS。重新生成时使用带 libx264/libx265 的 GPL FFmpeg CLI（仅用于生成素材）：
 
 ```powershell
 $env:VIDEOEDITOR_FFMPEG = "C:/Users/David/AppData/Local/Microsoft/WinGet/Packages/BtbN.FFmpeg.GPL.Shared.7.1_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-n7.1.5-12-g1fdbca85aa-win64-gpl-shared-7.1/bin/ffmpeg.exe"
@@ -216,7 +219,7 @@ VC-1 自动测试使用 WMV2 容器样本；如拿到真实 VC-1 素材，可放
 ## M2 已知限制
 
 - 变速使用 20 ms Hann 窗、50% 重叠的 OLA 时域伸缩，属于实时预览质量；强瞬态素材可能有轻微梳状感。M3 导出会替换为更高质量的离线实现。
-- 不提供速度曲线与光流插帧；变速为片段级 0.25–4x。
+- 不提供片段内速度曲线、速度渐变与光流插帧；固定变速范围为片段级 0.25–4x，智能变速通过自动拆成多个固定倍速片段实现。
 - 音量关键帧仅支持离散列表的新增/删除（按播放头时间与片段当前音量插入），不提供关键帧曲线编辑器；字幕位置通过 X/Y 滑块调整，不支持在预览画面中直接拖拽。
 - 音频输出为 WASAPI 共享模式；无设备或设备被独占时静音预览，不能自动切换到其他设备。
 - 硬件解码路径只接受 NV12 8-bit；P010/10-bit 自动回退软件解码并转换为 8-bit 预览。

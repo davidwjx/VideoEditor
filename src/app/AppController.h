@@ -12,6 +12,7 @@
 #include "ProjectDocument.h"
 #include "ProjectStore.h"
 #include "RemovalController.h"
+#include "SmartSpeedController.h"
 #include "TimelineController.h"
 #include "WaveformService.h"
 
@@ -35,6 +36,7 @@ class AppController : public QObject {
     Q_PROPERTY(VideoEditor::ExportController *exportController READ exportController
                    CONSTANT)
     Q_PROPERTY(VideoEditor::RemovalController *removal READ removal CONSTANT)
+    Q_PROPERTY(VideoEditor::SmartSpeedController *smartSpeed READ smartSpeed CONSTANT)
     Q_PROPERTY(VideoEditor::AiJobManager *aiJobs READ aiJobs CONSTANT)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoStateChanged)
@@ -67,6 +69,7 @@ public:
     WaveformService *waveforms() const { return m_waveforms; }
     ExportController *exportController() const { return m_export.get(); }
     RemovalController *removal() const { return m_removal.get(); }
+    SmartSpeedController *smartSpeed() const { return m_smartSpeed.get(); }
     AiJobManager *aiJobs() const { return m_aiJobs.get(); }
     QString lastError() const { return m_lastError; }
     bool canUndo() const;
@@ -167,6 +170,8 @@ private:
     std::unique_ptr<MaskSidecarStore> m_maskSidecars;
     // Declared after the store it references so it is destroyed first.
     std::unique_ptr<RemovalController> m_removal;
+    // Smart speed owns a worker; reset it first during application teardown.
+    std::unique_ptr<SmartSpeedController> m_smartSpeed;
     // Preview-only GPU repair worker. Shared with the timeline render worker
     // through PreviewController; never reaches export.
     std::shared_ptr<LiveRepairService> m_liveRepair;

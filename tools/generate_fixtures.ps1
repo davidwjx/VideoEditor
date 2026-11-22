@@ -97,4 +97,20 @@ if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed with exit code $LASTEXITCODE whi
   -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest (Join-Path $out "sync.mp4")
 if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed with exit code $LASTEXITCODE while generating sync.mp4: $ffmpeg" }
 
+# Smart-speed analysis: four static seconds followed by four moving seconds.
+& $ffmpeg -y -hide_banner -loglevel error `
+  -f lavfi -i "color=c=0x808080:size=320x240:rate=30:duration=4" `
+  -f lavfi -i "testsrc2=size=320x240:rate=30:duration=4" `
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=8" `
+  -filter_complex "[0:v][1:v]concat=n=2:v=1:a=0,format=yuv420p[v]" `
+  -map "[v]" -map 2:a -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest `
+  (Join-Path $out "motion8s.mp4")
+if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed with exit code $LASTEXITCODE while generating motion8s.mp4: $ffmpeg" }
+
+# Five-fps material makes adjacent 100 ms analysis targets share a source frame.
+& $ffmpeg -y -hide_banner -loglevel error `
+  -f lavfi -i "testsrc2=size=320x240:rate=5:duration=2" `
+  -c:v libx264 -pix_fmt yuv420p -an (Join-Path $out "lowfps5.mp4")
+if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed with exit code $LASTEXITCODE while generating lowfps5.mp4: $ffmpeg" }
+
 Write-Host "Fixtures written to $out"

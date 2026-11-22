@@ -19,6 +19,7 @@ add_executable(core_tests
   core/ProjectSerializerTest.cpp
   core/ProjectDocumentTest.cpp
   core/TimelineEditorTest.cpp
+  core/SmartSpeedEditorTest.cpp
   core/SrtTest.cpp
   core/SubtitleEditorTest.cpp
   core/ExportSettingsTest.cpp
@@ -34,6 +35,9 @@ gtest_discover_tests(core_tests PROPERTIES ENVIRONMENT_MODIFICATION "${TEST_ENV_
                           DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 30)
 
 add_executable(media_tests
+  media/MotionClassifierTest.cpp
+  media/LumaFrameConverterTest.cpp
+  media/SmartSpeedAnalyzerTest.cpp
   media/MediaProbeTest.cpp
   media/AudioProbeTest.cpp
   media/D3D11PipelineTest.cpp
@@ -65,6 +69,7 @@ gtest_discover_tests(media_tests PROPERTIES ENVIRONMENT_MODIFICATION "${TEST_ENV
 add_executable(ui_tests
   ui/TimelineModelTest.cpp
   ui/TimelineControllerTest.cpp
+  ui/SmartSpeedControllerTest.cpp
   ui/RemovalControllerTest.cpp
   ui/RemovalControllerProgressTest.cpp
   ui/RemovalControllerLiveTest.cpp
@@ -111,6 +116,7 @@ gtest_discover_tests(render_tests PROPERTIES
 add_executable(export_tests
   media/ExportMatrixTest.cpp
   media/ExportParityTest.cpp
+  media/SmartSpeedExportTest.cpp
   media/RemovalExportTest.cpp
   TestGuiMain.cpp)
 target_link_libraries(export_tests PRIVATE

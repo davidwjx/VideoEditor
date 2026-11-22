@@ -225,7 +225,12 @@ const DecodedFrame *ClipVideoSource::frameAt(int64_t sourceUs, QString *error)
         return &m_frame;
 
     if (plan.action == FrameFetchAction::Seek) {
-        if (!m_decoder->seek(sourceUs, error))
+        // Decoder seek returns the first frame at/after its target. Start one
+        // display window earlier so the decode loop below can select the frame
+        // that actually covers sourceUs, matching sequential playback.
+        const int64_t seekUs = sourceUs >= m_frameDurationUs
+            ? sourceUs - m_frameDurationUs + 1 : 0;
+        if (!m_decoder->seek(seekUs, error))
             return nullptr;
         // Keep the previous frame as the EOF fallback: seeking beyond the end
         // must show the last picture, not a black gap.
